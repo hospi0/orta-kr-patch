@@ -171,6 +171,33 @@ def fit_size(data, orig):
     return data[:body] + bytes(size - body), size
 
 
+# --- 게임 지역 고정 (2026-12-16 하스피 «에뮬 설정과 상관없이 한글») ---
+#   언어 파일은 «게임 지역»(ExQueryNonVolatileSetting 0x104)이 2(일본)일 때만 _JP 를 연다(0x11820).
+#   한글은 _JP 자리에 얹었으므로 북미 콘솔·에뮬(xbased)에선 영어가 나왔다 → 조회 호출을 `mov eax,2` 로.
+REGION_VA, REGION_OLD, REGION_NEW = 0x11826, bytes.fromhex('e878b82100'), bytes.fromhex('b802000000')
+
+
+def patch_region(d):
+    import hashlib, struct
+    base = struct.unpack_from('<I', d, 0x104)[0]; n = struct.unpack_from('<I', d, 0x11C)[0]
+    sh = struct.unpack_from('<I', d, 0x120)[0] - base
+    orig = open(backup('default.xbe'), 'rb').read()
+    secs = [struct.unpack_from('<5I', d, sh + 56 * i) for i in range(n)]
+    dig = lambda b, ra, rs: hashlib.sha1(struct.pack('<I', rs) + bytes(b[ra:ra + rs])).digest()
+    ok0 = [dig(orig, ra, rs) == orig[sh + 56 * i + 0x24:sh + 56 * i + 0x38] for i, (fl, va, vs, ra, rs) in enumerate(secs)]
+    for fl, va, vs, ra, rs in secs:
+        if va <= REGION_VA < va + rs:
+            o = ra + REGION_VA - va
+            assert bytes(d[o:o + 5]) == REGION_OLD, bytes(d[o:o + 5]).hex()
+            d[o:o + 5] = REGION_NEW
+    m = 0
+    for i, (fl, va, vs, ra, rs) in enumerate(secs):     # 바뀐 구역 검사값 다시(원래 공식과 맞던 구역만)
+        h = sh + 56 * i
+        if ok0[i] and bytes(d[ra:ra + rs]) != orig[ra:ra + rs]:
+            d[h + 0x24:h + 0x38] = dig(d, ra, rs); m += 1
+    print('default.xbe : 게임 지역 일본 고정 + 구역 검사값 %d개 갱신' % m)
+
+
 def main():
     apply = '--apply' in sys.argv
     # ★--only=<장면> : 그 장면과 그 장면이 쓰는 .msg 만 바꾼다(최소 빌드로 원인 좁히기)
@@ -180,6 +207,7 @@ def main():
             only = a.split('=',1)[1]
     corpus = json.load(open(os.path.join(TRANS, 'corpus.json'), encoding='utf-8'))
     ko = json.load(open(os.path.join(TRANS, 'ko.json'), encoding='utf-8'))
+    ko = {r: {i: K.strip_punct_space(t) for i, t in d.items()} for r, d in ko.items()}   # 부호 뒤 공백 삭제
 
     # --- 장면별 수요 + ★그 장면 «원문이 실제로 쓰는» 문자 ---
     need, keepch, files, used, used_f, freq = {}, {}, {}, {}, {}, {}
@@ -206,7 +234,7 @@ def main():
     xk0 = os.path.join(TRANS, 'xbe_ko.json')
     if os.path.exists(xc0) and os.path.exists(xk0):
         _c = json.load(open(xc0, encoding='utf-8'))
-        _k = json.load(open(xk0, encoding='utf-8'))
+        _k = {k: K.strip_punct_space(v) for k, v in json.load(open(xk0, encoding='utf-8')).items()}
         for e in _c:
             used.setdefault('Common', set()).update(
                 c for c in e['jp'] if ord(c) > 0x7f)
@@ -632,7 +660,7 @@ def main():
     xk = os.path.join(TRANS, 'xbe_ko.json')
     if os.path.exists(xc) and os.path.exists(xk) and 'Common' in smaps:
         corp = json.load(open(xc, encoding='utf-8'))
-        kor = json.load(open(xk, encoding='utf-8'))
+        kor = {k: K.strip_punct_space(v) for k, v in json.load(open(xk, encoding='utf-8')).items()}
         # ★코드는 «XBE 원문이 쓰는 문자» 를 우선한다(그 화면이 반드시 찾는 집합)
         uf = set()
         for e in corp:
@@ -668,6 +696,7 @@ def main():
             d[e['off'] + len(b)] = 0          # ★종단자
             n_ok += 1
         print('default.xbe : %d개 치환 (넘침/불가 %d)' % (n_ok, n_over))
+        patch_region(d)
         if apply:
             open(os.path.join(ROOT, 'default.xbe'), 'wb').write(bytes(d))
 

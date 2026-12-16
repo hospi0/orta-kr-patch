@@ -28,6 +28,15 @@ from ztbl import ZTbl
 PARTS = os.path.join(TRANS, 'corpus_parts')
 BUDGET = os.path.join(TRANS, 'budget.json')
 CODE = re.compile(r'\$[cw]\d+')
+PUNCT_SP = re.compile('([,.!?;:…~！？、。])[ \u3000\u00a0]+(?=\\S)')
+
+
+def strip_punct_space(t):
+    """★전프로젝트 규칙: 문장부호 뒤 공백은 빌더에서 지운다(2026-12-16 하스피 «ㄱㄱ» — 오르타 번역 점검).
+    한글이 든 줄만. 줄 끝·줄바꿈 앞 공백과 줄머리 전각 공백(문단 표시)은 그대로."""
+    if not t or not any('\uac00' <= c <= '\ud7a3' for c in t):
+        return t
+    return PUNCT_SP.sub(r'\1', t)
 
 # 파일 -> 그 화면이 쓰는 아틀라스(추정). ★실기로 확정된 것은 MenuInst=Common 뿐이다.
 SCENE = {
